@@ -6,6 +6,7 @@ from unittest import mock
 import httptest
 import requests
 
+from atlassian_jwt_auth.exceptions import PublicKeyRetrieverException
 from atlassian_jwt_auth.key import (
     PEM_FILE_TYPE,
     HTTPSMultiRepositoryPublicKeyRetriever,
@@ -272,6 +273,36 @@ class BaseHTTPSMultiRepositoryPublicKeyRetrieverTest(BaseHTTPSPublicKeyRetriever
         )
         mock_get_method.side_effect = [connection_exception, valid_response]
         self.assertEqual(retriever.retrieve("example/eg"), self._public_key_pem)
+
+
+class HTTPSPublicKeyRetrieverStatusCodeTest(unittest.TestCase):
+    """tests for HTTP error statuses, using real Response objects as these
+    are falsy for 4xx and 5xx statuses.
+    """
+
+    def _error_response(self, status_code):
+        response = requests.Response()
+        response.status_code = status_code
+        return response
+
+    @mock.patch.object(requests.Session, "get")
+    def test_status_code_is_set_on_error(self, mock_get_method):
+        mock_get_method.return_value = self._error_response(404)
+        retriever = HTTPSPublicKeyRetriever("https://example.com/")
+        with self.assertRaises(PublicKeyRetrieverException) as context:
+            retriever.retrieve("example/eg")
+        self.assertEqual(context.exception.status_code, 404)
+
+    @mock.patch.object(requests.Session, "get")
+    def test_multi_repository_tries_next_on_server_error(self, mock_get_method):
+        valid_response = mock.Mock(
+            headers={"content-type": "application/x-pem-file"}, text="key"
+        )
+        mock_get_method.side_effect = [self._error_response(503), valid_response]
+        retriever = HTTPSMultiRepositoryPublicKeyRetriever(
+            ["https://one.example.com/", "https://two.example.com/"]
+        )
+        self.assertEqual(retriever.retrieve("example/eg"), "key")
 
 
 def _setup_mock_response_for_retriever(mock_method, public_key_pem, headers=None):
