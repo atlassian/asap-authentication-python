@@ -273,6 +273,53 @@ class BaseHTTPSMultiRepositoryPublicKeyRetrieverTest(BaseHTTPSPublicKeyRetriever
         mock_get_method.side_effect = [connection_exception, valid_response]
         self.assertEqual(retriever.retrieve("example/eg"), self._public_key_pem)
 
+    @mock.patch.object(requests.Session, "get")
+    def test_retrieve_with_timeout_error(self, mock_get_method):
+        """Regression test for issue #104: the retrieve method should fall
+        back to the next key repository when the first one times out.
+
+        A Timeout has no HTTP response, so its status_code is None.
+        Previously handle_retrieval_exception treated status_code=None the
+        same as a 4xx error and re-raised immediately, preventing fallback.
+        """
+        retriever = HTTPSMultiRepositoryPublicKeyRetriever(self.keystore_urls)
+        _setup_mock_response_for_retriever(mock_get_method, self._public_key_pem)
+        valid_response = mock_get_method.return_value
+        del mock_get_method.return_value
+        timeout_exception = requests.exceptions.Timeout()
+        mock_get_method.side_effect = [timeout_exception, valid_response]
+        self.assertEqual(retriever.retrieve("example/eg"), self._public_key_pem)
+
+    @mock.patch.object(requests.Session, "get")
+    def test_retrieve_with_read_timeout_error(self, mock_get_method):
+        """Regression test for issue #104: the retrieve method should fall
+        back to the next key repository when the first one returns a
+        ReadTimeout (a subclass of Timeout that also has no HTTP status).
+        """
+        retriever = HTTPSMultiRepositoryPublicKeyRetriever(self.keystore_urls)
+        _setup_mock_response_for_retriever(mock_get_method, self._public_key_pem)
+        valid_response = mock_get_method.return_value
+        del mock_get_method.return_value
+        read_timeout_exception = requests.exceptions.ReadTimeout()
+        mock_get_method.side_effect = [read_timeout_exception, valid_response]
+        self.assertEqual(retriever.retrieve("example/eg"), self._public_key_pem)
+
+    @mock.patch.object(requests.Session, "get")
+    def test_retrieve_raises_on_404_error(self, mock_get_method):
+        """tests that the retrieve method raises immediately on a 404
+        without falling back to the next key repository.
+
+        A 404 means the key identifier does not exist and retrying a
+        different server won't help, so we should stop at once.
+        """
+        retriever = HTTPSMultiRepositoryPublicKeyRetriever(self.keystore_urls)
+        not_found_exception = requests.exceptions.HTTPError(
+            response=mock.Mock(status_code=404)
+        )
+        mock_get_method.side_effect = not_found_exception
+        with self.assertRaises(Exception):
+            retriever.retrieve("example/eg")
+
 
 def _setup_mock_response_for_retriever(mock_method, public_key_pem, headers=None):
     """returns a setup mock response for use with a https public key

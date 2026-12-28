@@ -148,12 +148,22 @@ class HTTPSMultiRepositoryPublicKeyRetriever(BasePublicKeyRetriever):
     ):
         """Handles working with exceptions encountered during key
         retrieval.
+
+        The rule is: fall back to the next retriever for any error that
+        indicates a problem with *this particular server* (network
+        failures, 5xx responses), and stop retrying only for errors that
+        would be the same on every server (4xx HTTP responses, which
+        indicate a problem with the *request* itself).
+
+        Status code absent (None) means no HTTP response was received at
+        all – the request failed at the network layer – so it should be
+        treated the same as a 5xx and allow fallback.
         """
         if isinstance(exception, PublicKeyRetrieverException):
             original_exception = getattr(exception, "original_exception", None)
             if isinstance(original_exception, ConnectionError):
                 return
-            if exception.status_code is None or exception.status_code < 500:
+            if exception.status_code is not None and exception.status_code < 500:
                 raise exception
 
     def retrieve(
