@@ -1,8 +1,6 @@
-import asyncio
 import urllib.parse
-from asyncio import AbstractEventLoop
 from collections.abc import Awaitable
-from typing import Any, Optional
+from typing import Any
 
 import aiohttp
 
@@ -16,19 +14,15 @@ class HTTPSPublicKeyRetriever(_HTTPSPublicKeyRetriever):
 
     _class_session = None
 
-    def __init__(
-        self, base_url: str, *, loop: Optional[AbstractEventLoop] = None
-    ) -> None:
-        if loop is None:
-            loop = asyncio.get_event_loop()
-        self.loop = loop
+    def __init__(self, base_url: str) -> None:
         super().__init__(base_url)
 
     def _get_session(self) -> aiohttp.ClientSession:  # type: ignore[override]
-        if HTTPSPublicKeyRetriever._class_session is None:
-            HTTPSPublicKeyRetriever._class_session = aiohttp.ClientSession(
-                loop=self.loop
-            )
+        if (
+            HTTPSPublicKeyRetriever._class_session is None
+            or HTTPSPublicKeyRetriever._class_session.closed
+        ):
+            HTTPSPublicKeyRetriever._class_session = aiohttp.ClientSession()
         return HTTPSPublicKeyRetriever._class_session
 
     def _convert_proxies_to_proxy_arg(
