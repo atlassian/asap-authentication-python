@@ -88,6 +88,63 @@ class BaseHTTPSPublicKeyRetrieverTestMixin:
             )
 
 
+class HTTPSPublicKeyRetrieverSessionTest(TestCase):
+    """Tests for the shared aiohttp session lifecycle."""
+
+    def setUp(self):
+        # Ensure a clean class-level session before each test.
+        HTTPSPublicKeyRetriever._class_session = None
+
+    def tearDown(self):
+        HTTPSPublicKeyRetriever._class_session = None
+
+    def test_get_session_creates_session_on_first_call(self):
+        """_get_session creates a new ClientSession when none is cached."""
+        new_session = Mock(spec=aiohttp.ClientSession)
+        type(new_session).closed = mock.PropertyMock(return_value=False)
+
+        with mock.patch("aiohttp.ClientSession", return_value=new_session):
+            # Call the unbound method directly to avoid __init__ side-effects.
+            result = HTTPSPublicKeyRetriever._get_session(object.__new__(HTTPSPublicKeyRetriever))
+
+        self.assertIs(result, new_session)
+        self.assertIs(HTTPSPublicKeyRetriever._class_session, new_session)
+
+    def test_get_session_reuses_open_session(self):
+        """_get_session returns the cached session when it is still open."""
+        open_session = Mock(spec=aiohttp.ClientSession)
+        type(open_session).closed = mock.PropertyMock(return_value=False)
+        HTTPSPublicKeyRetriever._class_session = open_session
+
+        with mock.patch("aiohttp.ClientSession") as mock_cls:
+            result = HTTPSPublicKeyRetriever._get_session(object.__new__(HTTPSPublicKeyRetriever))
+            mock_cls.assert_not_called()
+
+        self.assertIs(result, open_session)
+
+    def test_get_session_recreates_closed_session(self):
+        """Regression test for issue #143: a closed class session is replaced.
+
+        When pytest-asyncio (or any framework) tears down and recreates the
+        event loop between tests, the previously cached ClientSession becomes
+        unusable.  _get_session must detect the closed session and create a
+        fresh one so that subsequent calls succeed.
+        """
+        closed_session = Mock(spec=aiohttp.ClientSession)
+        type(closed_session).closed = mock.PropertyMock(return_value=True)
+        HTTPSPublicKeyRetriever._class_session = closed_session
+
+        new_session = Mock(spec=aiohttp.ClientSession)
+        type(new_session).closed = mock.PropertyMock(return_value=False)
+
+        with mock.patch("aiohttp.ClientSession", return_value=new_session):
+            result = HTTPSPublicKeyRetriever._get_session(object.__new__(HTTPSPublicKeyRetriever))
+
+        self.assertIs(result, new_session)
+        self.assertIsNot(result, closed_session)
+        self.assertIs(HTTPSPublicKeyRetriever._class_session, new_session)
+
+
 class RS256HTTPSPublicKeyRetrieverTest(
     utils.RS256KeyTestMixin, BaseHTTPSPublicKeyRetrieverTestMixin, TestCase
 ):
