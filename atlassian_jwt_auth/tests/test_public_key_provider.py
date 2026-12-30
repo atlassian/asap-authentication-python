@@ -1,9 +1,11 @@
 import os
 import re
+import threading
 import unittest
+import wsgiref.simple_server
+from contextlib import contextmanager
 from unittest import mock
 
-import httptest
 import requests
 
 from atlassian_jwt_auth.key import (
@@ -12,6 +14,58 @@ from atlassian_jwt_auth.key import (
     HTTPSPublicKeyRetriever,
 )
 from atlassian_jwt_auth.tests import utils
+
+
+class _SilentWSGIHandler(wsgiref.simple_server.WSGIRequestHandler):
+    """Suppress noisy server-side log output during tests."""
+
+    def log_message(self, format, *args):
+        pass
+
+
+class _WSGITestServer:
+    """Minimal WSGI test-server context manager replacing the removed
+    ``httptest.testserver(wsgi_app)`` helper from atlassian-httptest < 1.0."""
+
+    def __init__(self, wsgi_app):
+        self._log = []
+        # Wrap the app so we can count requests.
+        log = self._log
+
+        def _logging_app(environ, start_response):
+            log.append({"path": environ.get("PATH_INFO", ""), "method": environ.get("REQUEST_METHOD", "")})
+            return wsgi_app(environ, start_response)
+
+        self._server = wsgiref.simple_server.make_server(
+            "127.0.0.1", 0, _logging_app, handler_class=_SilentWSGIHandler
+        )
+        self._url = "http://127.0.0.1:{}/".format(self._server.server_port)
+
+    def url(self):
+        return self._url
+
+    def log(self):
+        return self._log
+
+    def start(self):
+        self._thread = threading.Thread(target=self._server.serve_forever)
+        self._thread.daemon = True
+        self._thread.start()
+
+    def stop(self):
+        self._server.shutdown()
+        self._thread.join(timeout=5)
+
+
+@contextmanager
+def _wsgi_testserver(wsgi_app):
+    """Context manager that starts a real HTTP server for a WSGI callable."""
+    srv = _WSGITestServer(wsgi_app)
+    srv.start()
+    try:
+        yield srv
+    finally:
+        srv.stop()
 
 
 def get_expected_and_os_proxies_dict(proxy_location):
@@ -202,7 +256,7 @@ class CachedHTTPPublicKeyRetrieverTest(utils.ES256KeyTestMixin, unittest.TestCas
             )
             return [self._public_key_pem]
 
-        with httptest.testserver(wsgi) as server:
+        with _wsgi_testserver(wsgi) as server:
             retriever = self.HTTPPublicKeyRetriever(server.url())
             retriever.retrieve("example/eg")
 
