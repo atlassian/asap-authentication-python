@@ -17,7 +17,7 @@ class BaseJWTAuthSignerTest:
     def test__generate_claims(self) -> None:
         """tests that _generate_claims works as expected."""
         expected_now = datetime.datetime(
-            year=2001, day=1, month=1, tzinfo=datetime.timezone.utc
+            year=2001, day=1, month=1, tzinfo=datetime.UTC
         )
         expected_audience = "example_aud"
         expected_iss = "eg"
@@ -46,7 +46,7 @@ class BaseJWTAuthSignerTest:
     def test_jti_changes(self):
         """tests that the jti of a claim changes."""
         expected_now = datetime.datetime(
-            year=2001, day=1, month=1, tzinfo=datetime.timezone.utc
+            year=2001, day=1, month=1, tzinfo=datetime.UTC
         )
         aud = "aud"
         jwt_auth_signer = utils.get_example_jwt_auth_signer(
