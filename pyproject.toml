@@ -2,6 +2,7 @@
 # Same as Black.
 line-length = 88
 indent-width = 4
+target-version = "py311"
 
 [tool.ruff.format]
 # Apply Black like config
@@ -13,7 +14,7 @@ docstring-code-line-length = "dynamic"
 line-ending = "auto"
 
 [tool.ruff.lint]
-extend-select = ["I"]
+extend-select = ["I", "UP017", "B017"]
 ignore = ["UP045", "UP007", "UP032", "C405", "SIM118", "C408", "RET501", "PIE808", "UP024", "UP031"]
 
 [tool.mypy]

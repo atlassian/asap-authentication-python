@@ -12,6 +12,7 @@ from atlassian_jwt_auth.key import (
     PEM_FILE_TYPE,
     HTTPSMultiRepositoryPublicKeyRetriever,
     HTTPSPublicKeyRetriever,
+    PublicKeyRetrieverException,
 )
 from atlassian_jwt_auth.tests import utils
 
@@ -371,7 +372,7 @@ class BaseHTTPSMultiRepositoryPublicKeyRetrieverTest(BaseHTTPSPublicKeyRetriever
             response=mock.Mock(status_code=404)
         )
         mock_get_method.side_effect = not_found_exception
-        with self.assertRaises(Exception):
+        with self.assertRaises(PublicKeyRetrieverException):
             retriever.retrieve("example/eg")
 
 
