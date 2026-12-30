@@ -1,17 +1,72 @@
 import os
 import re
+import threading
 import unittest
+import wsgiref.simple_server
+from contextlib import contextmanager
 from unittest import mock
 
-import httptest
 import requests
 
 from atlassian_jwt_auth.key import (
     PEM_FILE_TYPE,
     HTTPSMultiRepositoryPublicKeyRetriever,
     HTTPSPublicKeyRetriever,
+    PublicKeyRetrieverException,
 )
 from atlassian_jwt_auth.tests import utils
+
+
+class _SilentWSGIHandler(wsgiref.simple_server.WSGIRequestHandler):
+    """Suppress noisy server-side log output during tests."""
+
+    def log_message(self, format, *args):
+        pass
+
+
+class _WSGITestServer:
+    """Minimal WSGI test-server context manager replacing the removed
+    ``httptest.testserver(wsgi_app)`` helper from atlassian-httptest < 1.0."""
+
+    def __init__(self, wsgi_app):
+        self._log = []
+        # Wrap the app so we can count requests.
+        log = self._log
+
+        def _logging_app(environ, start_response):
+            log.append({"path": environ.get("PATH_INFO", ""), "method": environ.get("REQUEST_METHOD", "")})
+            return wsgi_app(environ, start_response)
+
+        self._server = wsgiref.simple_server.make_server(
+            "127.0.0.1", 0, _logging_app, handler_class=_SilentWSGIHandler
+        )
+        self._url = "http://127.0.0.1:{}/".format(self._server.server_port)
+
+    def url(self):
+        return self._url
+
+    def log(self):
+        return self._log
+
+    def start(self):
+        self._thread = threading.Thread(target=self._server.serve_forever)
+        self._thread.daemon = True
+        self._thread.start()
+
+    def stop(self):
+        self._server.shutdown()
+        self._thread.join(timeout=5)
+
+
+@contextmanager
+def _wsgi_testserver(wsgi_app):
+    """Context manager that starts a real HTTP server for a WSGI callable."""
+    srv = _WSGITestServer(wsgi_app)
+    srv.start()
+    try:
+        yield srv
+    finally:
+        srv.stop()
 
 
 def get_expected_and_os_proxies_dict(proxy_location):
@@ -202,7 +257,7 @@ class CachedHTTPPublicKeyRetrieverTest(utils.ES256KeyTestMixin, unittest.TestCas
             )
             return [self._public_key_pem]
 
-        with httptest.testserver(wsgi) as server:
+        with _wsgi_testserver(wsgi) as server:
             retriever = self.HTTPPublicKeyRetriever(server.url())
             retriever.retrieve("example/eg")
 
@@ -272,6 +327,53 @@ class BaseHTTPSMultiRepositoryPublicKeyRetrieverTest(BaseHTTPSPublicKeyRetriever
         )
         mock_get_method.side_effect = [connection_exception, valid_response]
         self.assertEqual(retriever.retrieve("example/eg"), self._public_key_pem)
+
+    @mock.patch.object(requests.Session, "get")
+    def test_retrieve_with_timeout_error(self, mock_get_method):
+        """Regression test for issue #104: the retrieve method should fall
+        back to the next key repository when the first one times out.
+
+        A Timeout has no HTTP response, so its status_code is None.
+        Previously handle_retrieval_exception treated status_code=None the
+        same as a 4xx error and re-raised immediately, preventing fallback.
+        """
+        retriever = HTTPSMultiRepositoryPublicKeyRetriever(self.keystore_urls)
+        _setup_mock_response_for_retriever(mock_get_method, self._public_key_pem)
+        valid_response = mock_get_method.return_value
+        del mock_get_method.return_value
+        timeout_exception = requests.exceptions.Timeout()
+        mock_get_method.side_effect = [timeout_exception, valid_response]
+        self.assertEqual(retriever.retrieve("example/eg"), self._public_key_pem)
+
+    @mock.patch.object(requests.Session, "get")
+    def test_retrieve_with_read_timeout_error(self, mock_get_method):
+        """Regression test for issue #104: the retrieve method should fall
+        back to the next key repository when the first one returns a
+        ReadTimeout (a subclass of Timeout that also has no HTTP status).
+        """
+        retriever = HTTPSMultiRepositoryPublicKeyRetriever(self.keystore_urls)
+        _setup_mock_response_for_retriever(mock_get_method, self._public_key_pem)
+        valid_response = mock_get_method.return_value
+        del mock_get_method.return_value
+        read_timeout_exception = requests.exceptions.ReadTimeout()
+        mock_get_method.side_effect = [read_timeout_exception, valid_response]
+        self.assertEqual(retriever.retrieve("example/eg"), self._public_key_pem)
+
+    @mock.patch.object(requests.Session, "get")
+    def test_retrieve_raises_on_404_error(self, mock_get_method):
+        """tests that the retrieve method raises immediately on a 404
+        without falling back to the next key repository.
+
+        A 404 means the key identifier does not exist and retrying a
+        different server won't help, so we should stop at once.
+        """
+        retriever = HTTPSMultiRepositoryPublicKeyRetriever(self.keystore_urls)
+        not_found_exception = requests.exceptions.HTTPError(
+            response=mock.Mock(status_code=404)
+        )
+        mock_get_method.side_effect = not_found_exception
+        with self.assertRaises(PublicKeyRetrieverException):
+            retriever.retrieve("example/eg")
 
 
 def _setup_mock_response_for_retriever(mock_method, public_key_pem, headers=None):

@@ -72,7 +72,7 @@ class JWTAuthSigner:
         return claims
 
     def _now(self) -> datetime.datetime:
-        return datetime.datetime.now(datetime.timezone.utc)
+        return datetime.datetime.now(datetime.UTC)
 
     def generate_jwt(self, audience: Union[str, Iterable[str]], **kwargs: Any) -> bytes:
         """returns a new signed jwt for use."""
